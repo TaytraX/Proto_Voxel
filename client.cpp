@@ -57,6 +57,14 @@ glm::vec3 velocity(0.0f);
 POINT center;
 
 void processInput(std::function<void(glm::ivec3)> updateChunkCallback) {
+    // Appliquer les modifications de chunks reçues du réseau (thread principale)
+    for (const glm::ivec3& chunkPos : drainChunkUpdates()) {
+        std::println("Chunk ({}, {}, {}) updated.", chunkPos.x, chunkPos.y, chunkPos.z);
+		scene::chunkMeshMap[chunkPos].opaqueMask = fillOpaqueMask(scene::chunkMap[chunkPos]);
+        mesh(scene::chunkMap[chunkPos], scene::chunkMeshMap[chunkPos]);
+        updateChunkCallback(chunkPos);
+    }
+
     camera.yaw += mouseDelta.x;
     camera.pitch -= mouseDelta.y;
 
@@ -84,27 +92,22 @@ void processInput(std::function<void(glm::ivec3)> updateChunkCallback) {
         camera.position.y -= cameraSpeed * deltaTime;
         cameraWorldPos.y -= cameraSpeed * deltaTime;
     }
-    if (keys[VK_UP]) velocity.x = cameraSpeed;
-    if (keys[VK_DOWN]) velocity.x = -cameraSpeed;
-    if (keys[VK_LEFT]) velocity.z = cameraSpeed;
-    if (keys[VK_RIGHT]) velocity.z = -cameraSpeed;
-    if (keys[VK_CONTROL]) velocity.y = jumpForce;
+    if (keys[VK_UP])  { velocity.x = cameraSpeed; sendVelocity(velocity); }
+    if (keys[VK_DOWN]) { velocity.x = -cameraSpeed; sendVelocity(velocity); }
+    if (keys[VK_LEFT]) { velocity.z = cameraSpeed;  sendVelocity(velocity); }
+    if (keys[VK_RIGHT]) { velocity.z = -cameraSpeed; sendVelocity(velocity); }
+    if (keys[VK_CONTROL]) { velocity.y = jumpForce; sendVelocity(velocity); }
 
     if (keys[VK_ESCAPE]) isRunning = false;
     
     mouseDelta.x = 0.0;
     mouseDelta.y = 0.0;
     if (mouseAdd) {
-        auto chunkPos = addBlock(cameraWorldPos, cameraForward, 1);
-		mesh(scene::chunkMap[chunkPos], scene::chunkMeshMap[chunkPos]);
-        updateChunkCallback(chunkPos);
+		block_Change(cameraForward, 4);
 		mouseAdd = false;
     }
     if (mouseRemove) {
-        auto chunkPos = removeBlock(cameraWorldPos, cameraForward);
-        auto chunkIndex = glm::ivec2(chunkPos.x + RENDER_DISTANCE, chunkPos.z + RENDER_DISTANCE);
-        mesh(scene::chunkMap[chunkPos], scene::chunkMeshMap[chunkPos]);
-        updateChunkCallback(chunkPos);
+		block_Change(cameraForward, 3);
         mouseRemove = false;
     }
 }
@@ -161,12 +164,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
 	std::thread reciver([]() {
 		while (isRunning) {
-            sendVelocity(velocity);
-            velocity = glm::vec3(0.0f);
-
-            recvComponent(scene::entities);
+            recvPacket(scene::chunkMap, scene::entities);
 		}
 	});
+
     // Boucle de messages principale :
     while (isRunning)
     {
@@ -177,6 +178,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
             DispatchMessage(&msg);
         }
 
+		SetCursorPos(center.x, center.y);
+
         processInput([&](glm::ivec3 chunkPos) {
             worldRender.updateChunk(chunkPos);
         });
@@ -186,9 +189,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         auto now = std::chrono::high_resolution_clock::now();
         deltaTime = std::chrono::duration_cast<std::chrono::duration<float>>(now - lastTime).count();
     }
-    //reciver.join();
-    scene::stopWorker();
+    reciver.join();
 	closeConnection();
+    scene::stopWorker();
     return (int) msg.wParam;
 }
 
@@ -250,7 +253,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
    rid[1].hwndTarget = hWnd;
 
    RegisterRawInputDevices(rid, 2, sizeof(rid[0]));
-   connectToServer("172.21.192.1", 9108);
+   connectToServer("10.4.51.175", 8000);
    context.init(hWnd, hInstance);
 
    if (!hWnd)
@@ -339,7 +342,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
         else if (raw->header.dwType == RIM_TYPEKEYBOARD)
         {
-            std::cout << "camera position is (" << cameraWorldPos.x << ", " << cameraWorldPos.y << ", " << cameraWorldPos.z << ')' << std::endl;
             if ((keyboard->Flags & RI_KEY_BREAK) == 0)
             {
                 keys[keyboard->VKey] = true;

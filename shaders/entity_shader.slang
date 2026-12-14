@@ -28,8 +28,8 @@ ConstantBuffer<CameraUniform> camera;
 // ------------------------------------------------------------
 // Dimensions du pavé (ajuste selon la taille voulue de tes entités)
 // ------------------------------------------------------------
-static const float BOX_WIDTH  = 1.0;  // étendue en X et Z
-static const float BOX_HEIGHT = 2.0;  // hauteur en Y
+static const float BOX_WIDTH  = 0.99;  // étendue en X et Z
+static const float BOX_HEIGHT = 1.8;  // hauteur en Y
 
 // ------------------------------------------------------------
 // 8 coins locaux d'un cube unité : base en Y=0 (pour poser l'entité

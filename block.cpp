@@ -52,6 +52,8 @@ glm::ivec3 addBlock(glm::vec3& pos, glm::vec3& forward, uint32_t blockID) {
 			return glm::ivec3(0);
 		}
 
+		if (i > 5000) return glm::ivec3(0);
+
 		if (uint32_t& voxel = getBlock((int)floor(x), (int)floor(y), (int)floor(z)); voxel != 0) {
 			std::cout << "voxels = " << voxel << std::endl;
 			getBlock((int)floor(x - xinc), (int)floor(y - yinc), (int)floor(z - zinc)) = blockID;
@@ -91,6 +93,8 @@ glm::ivec3 removeBlock(glm::vec3& pos, glm::vec3& forward) {
 		x += xinc;
 		y += yinc;
 		z += zinc;
+
+		if (i > 5000) return glm::ivec3(0);
 
 		if (uint32_t& voxel = getBlock((int)floor(x), (int)floor(y), (int)floor(z)); voxel != 0) {
 			std::cout << "voxels = " << voxel << std::endl;

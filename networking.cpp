@@ -4,10 +4,31 @@
 #include "networking.h"
 #include <iostream>
 #include <winsock2.h>
+#include <print>
 #include <ws2tcpip.h>
 #include "engine_constants.hpp"
+#include <queue>
+#include <mutex>
 
-uint16_t entityId = 0;
+static std::mutex chunkQueueMutex;
+static std::queue<glm::ivec3> chunkQueue;
+
+void pushChunkUpdate(const glm::ivec3 chunkPos) {
+	std::lock_guard lock(chunkQueueMutex);
+	chunkQueue.push(chunkPos);
+}
+
+// Vide toute la queue d'un coup : le mutex n'est tenu que très brièvement
+std::vector<glm::ivec3> drainChunkUpdates() {
+	std::vector<glm::ivec3> out;
+	std::lock_guard lock(chunkQueueMutex);
+	out.reserve(chunkQueue.size());
+	while (!chunkQueue.empty()) {
+		out.push_back(chunkQueue.front());
+		chunkQueue.pop();
+	}
+	return out;
+}
 
 #pragma comment(lib, "Ws2_32.lib")
 SOCKET ConnectSocket = INVALID_SOCKET;
@@ -81,22 +102,61 @@ bool getChunk(std::array<uint32_t, CHUNK_AXIS3_SIZE>& outBuffer) {
 
 void sendVelocity(const glm::vec3& velocity) {
 	static_assert(sizeof(glm::vec3) == 3 * sizeof(float), "vec3 padding inattendu");
+	std::println("Velocity sended");
+	send(ConnectSocket, (const char*)new uint8_t(5), sizeof(uint8_t), 0);
 	send(ConnectSocket, (const char*)&velocity, sizeof(glm::vec3), 0);
 }
 
-void recvComponent(ankerl::unordered_dense::segmented_map<uint64_t, glm::vec3*>& entities) {
+void block_Change(const glm::vec3& forward, uint8_t prot) {
+	send(ConnectSocket, (const char*)new uint8_t(prot), sizeof(uint8_t), 0);
+	send(ConnectSocket, (const char*)&forward, sizeof(glm::vec3), 0);
+}
+
+void recvPacket(ankerl::unordered_dense::segmented_map<glm::ivec3, std::array<uint32_t, CHUNK_AXIS3_SIZE>>& scene, ankerl::unordered_dense::segmented_map<uint64_t, glm::vec3*>& entities) {
+	Event event = None;
+
+	recv(ConnectSocket, (char*)&event, sizeof(uint8_t), MSG_WAITALL);
+
 	uint64_t id = 0;
-	while (true) {
-		recv(ConnectSocket, (char*)&id, sizeof(uint64_t), MSG_WAITALL);
-		if (id == UINT64_MAX) break;
+	switch (event) {
+	case Snapshot:
+		while (true) {
+			recv(ConnectSocket, (char*)&id, sizeof(uint64_t), MSG_WAITALL);
+			if (id == UINT64_MAX) break;
 
-		if (!entities.contains(id)) {
-			glm::vec3* last = entities.values().back().second;
-			entities[id] = last + 1;
+			if (!entities.contains(id)) {
+				glm::vec3* last = entities.values().back().second;
+				entities[id] = last + 1;
+			}
+
+			recv(ConnectSocket, (char*)entities[id], sizeof(glm::vec3), MSG_WAITALL);
+
 		}
+		break;
 
-		recv(ConnectSocket, (char*)entities[id], sizeof(glm::vec3), MSG_WAITALL);
-	
+	case BlockBreak: {
+		auto chunkPos = glm::ivec3(0);
+		size_t index = 0;
+		recv(ConnectSocket, (char*)&chunkPos, sizeof(glm::ivec3), MSG_WAITALL);
+		recv(ConnectSocket, (char*)&index, sizeof(size_t), MSG_WAITALL);
+
+		scene[chunkPos][index] = 0;
+		pushChunkUpdate(chunkPos);
+		break;
+	}
+	case BlockPlace: {
+		auto chunkPos = glm::ivec3(0);
+		size_t index = 0;
+		recv(ConnectSocket, (char*)&chunkPos, sizeof(glm::ivec3), MSG_WAITALL);
+		recv(ConnectSocket, (char*)&index, sizeof(size_t), MSG_WAITALL);
+
+		scene[chunkPos][index] = 1;
+		pushChunkUpdate(chunkPos);
+		break;
+	}
+	default:
+		std::cerr << "Unknown event received" << std::endl;
+		break;
 	}
 }
 
